@@ -1,3 +1,4 @@
+import { policies } from "../core/policies"
 import { useEffect, useEffectEvent, useState } from "react"
 import {
   ArrowDown,
@@ -30,13 +31,8 @@ const causes: Record<ExceptionKind, TrainingRootCause> = {
   GRIP_SLIP: "SLIP",
   OUT_OF_STOCK: "OUT_OF_STOCK",
 }
-const macros = [
-  ["r", "Retry Grasp (Rotate 15°)", RotateCw],
-  ["s", "Substitute Item", Repeat2],
-  ["m", "Mark Empty / Ping Store Associate", PackageX],
-] as const
-
 export function ContextControlPanel({
+  recoveryMacro = policies.grocery_produce.recoveryMacro,
   bot,
   locked,
   control,
@@ -44,6 +40,7 @@ export function ContextControlPanel({
   engage,
   resolve,
 }: {
+  recoveryMacro?: string
   bot: BotUnit
   locked: boolean
   control: Control
@@ -54,6 +51,11 @@ export function ContextControlPanel({
     substitute: boolean,
   ) => void
 }) {
+  const macros = [
+    ["r", recoveryMacro, RotateCw],
+    ["s", "Substitute Item", Repeat2],
+    ["m", "Mark Empty / Ping Store Associate", PackageX],
+  ] as const
   const manual = bot.status === "TELEOP_ACTIVE"
   const e = bot.exception
   const profile = bot.gripProfile
@@ -105,17 +107,11 @@ export function ContextControlPanel({
         event.ctrlKey ||
         event.repeat ||
         (event.target instanceof HTMLElement &&
-          event.target.matches("input:not([type=range]),select,textarea"))
+          event.target.matches("input:not([type=range]),select,textarea,.replay input"))
       )
         return
       const key = event.key.toLowerCase()
-      if (
-        key === " " &&
-        event.target instanceof HTMLButtonElement &&
-        event.target.matches(":focus-visible")
-      )
-        return
-      if (key === "r" || key === "s" || key === "m" || key === " ") {
+      if (key === "r" || key === "s" || key === "m") {
         event.preventDefault()
         run(key)
       }
@@ -292,7 +288,7 @@ export function ContextControlPanel({
             >
               <Gamepad2 />
               {manual ? "Hand Back to Autonomy" : "Engage Manual Teleoperation"}
-              <kbd>Space</kbd>
+
             </button>
           </>
         )}

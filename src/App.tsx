@@ -1,10 +1,17 @@
-import { useEffect, useEffectEvent, useState } from "react"
+import { ConsoleGuideOverlay, GUIDE_KEY } from "./components/ConsoleGuideOverlay"
+import { TelemetryReplay } from "./components/TelemetryReplay"
+import { FleetGrid } from "./components/FleetGrid"
+import { LandingView } from "./components/LandingView"
+import { Activity, useEffect, useEffectEvent, useMemo, useState } from "react"
 import {
+  applyPolicy,
   createInitialFleet,
   injectEdgeCase,
   resolveBotToAutonomous,
 } from "./core/fleetSimulator"
-import { clampGripForce } from "./core/safetyRules"
+import { evaluateCommand } from "./core/arbiter"
+import { policies } from "./core/policies"
+import type { DomainId } from "./core/policies"
 import { createEpisodeLog } from "./core/trainingLogger"
 import type { BotUnit, TrainingEpisodeLog } from "./core/types"
 import { TopTelemetryBar } from "./components/TopTelemetryBar"
@@ -70,12 +77,71 @@ function emergencyStop(bot: BotUnit): BotUnit {
   }
 }
 
-export default function App() {
+function useWorkcell() {
+  const [domain, setDomain] = useState<DomainId>("grocery_produce")
   const [fleet, setFleet] = useState(createInitialFleet)
+  const [controls, setControls] = useState<Record<string, typeof origin>>({})
+
+  function switchDomain(next: DomainId) {
+    if (next === domain) return
+    setDomain(next)
+    setControls({})
+    setFleet((prev) => prev.map((bot) => ({
+      ...bot,
+      status: bot.status === "TELEOP_ACTIVE"
+        ? (bot.exception ? "INTERVENTION_NEEDED" : "AUTONOMOUS")
+        : bot.status,
+      telemetry: { ...bot.telemetry, gripForceN: 0 },
+    })))
+  }
+
+  return { policy: policies[domain], switchDomain, fleet, setFleet, controls, setControls }
+}
+
+export default function App() {
+  const workcell = useWorkcell()
+  const [live, setLive] = useState(() => typeof window === "undefined" || window.location.hash === "#console")
+
+  useEffect(() => {
+    function syncView() {
+      setLive(window.location.hash === "#console")
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener("hashchange", syncView)
+    return () => window.removeEventListener("hashchange", syncView)
+  }, [])
+
+  return (
+    <>
+      <Activity mode={live ? "hidden" : "visible"}>
+        <LandingView onLaunch={workcell.switchDomain} />
+      </Activity>
+      <Activity mode={live ? "visible" : "hidden"}>
+        <LiveConsole {...workcell} />
+      </Activity>
+    </>
+  )
+}
+
+function LiveConsole({
+  policy, switchDomain, fleet, setFleet, controls, setControls,
+}: ReturnType<typeof useWorkcell>) {
   const [selected, select] = useState("REV-03")
   const [stopped, setStopped] = useState(false)
+  const [buffered, setBuffered] = useState(0)
+  const [modes, setModes] = useState<Record<string, "RGB" | "DEPTH" | "MASK">>({})
+  const [replayKey, setReplayKey] = useState(0)
   const [scenario, setScenario] = useState(0)
   const [logs, setLogs] = useState<TrainingEpisodeLog[]>([])
+  const [clamps, setClamps] = useState(0)
+  const [safeStops, setSafeStops] = useState(0)
+  const gradeCounts = useMemo(() => {
+    const counts = { CLEAN_AUTONOMOUS: 0, HUMAN_RECOVERY: 0, INVALID_TELEMETRY: 0 }
+    for (const episode of logs) {
+      if (episode.grade) counts[episode.grade]++
+    }
+    return counts
+  }, [logs])
   const [now, setNow] = useState(() => new Date())
   const [events, setEvents] = useState(() => initialEvents(now))
   function record(level: Level, node: string, message: string) {
@@ -84,16 +150,18 @@ export default function App() {
     const line = eventLine(new Date(), level, path, message)
     setEvents((previous) => [...previous.slice(-2), line])
   }
-  const [controls, setControls] = useState<Record<string, typeof origin>>({})
   const control = controls[selected] ?? origin
   function setControl(next: typeof origin, id = selected) {
     setControls((prev) => ({ ...prev, [id]: next }))
   }
   const [resolutions, setResolutions] = useState({ count: 0, seconds: 0 })
   const [shift, setShift] = useState({ autonomous: 0, total: 0 })
-  const activeCount = stopped
-    ? 0
-    : fleet.filter((b) => b.status === "AUTONOMOUS").length
+
+  const visible = fleet.map((unit) => {
+    const current = applyPolicy(unit, policy)
+    return stopped ? emergencyStop(current) : current
+  })
+  const activeCount = visible.filter((b) => b.status === "AUTONOMOUS").length
   const sampleShift = useEffectEvent(() => {
     setShift((prev) => ({
       autonomous: prev.autonomous + activeCount,
@@ -127,10 +195,14 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [notice])
 
-  const visible = stopped ? fleet.map(emergencyStop) : fleet
   const bot = visible.find((b) => b.id === selected)!
   const manual = fleet.find((b) => b.status === "TELEOP_ACTIVE")
+  const decision = evaluateCommand({
+    kind: bot.status === "AUTONOMOUS" ? "autonomous" : "manual",
+    requestedForceN: control.force,
+  }, bot.telemetry, policy)
   const locked =
+    !decision.executed ||
     stopped ||
     bot.telemetry.staleFrame ||
     bot.status === "SAFE_STOP" ||
@@ -138,13 +210,16 @@ export default function App() {
     Boolean(manual && manual.id !== selected)
   function updateControl(next: typeof origin) {
     if (locked || bot.status !== "TELEOP_ACTIVE") return
-    setControl(next)
-    const { appliedForceN, clamped } = clampGripForce(
-      next.force,
-      bot.gripProfile,
+    const result = evaluateCommand(
+      { kind: "grasp", requestedForceN: next.force }, bot.telemetry, policy,
     )
-    if (clamped && control.force !== next.force)
+    if (!result.executed) return
+    setControl(next)
+    const { appliedForceN } = result
+    if (appliedForceN !== next.force && control.force !== next.force) {
+      setClamps(count => count + 1)
       record("WARN", "gripper", `clamped ${next.force}N to ${appliedForceN}N`)
+    }
     setFleet((prev) =>
       prev.map((b) =>
         b.id === selected
@@ -153,6 +228,11 @@ export default function App() {
       ),
     )
   }
+  function targetPoint(point: { x: number; y: number }) {
+    if (locked || bot.status !== "TELEOP_ACTIVE") return
+    updateControl({ ...control, x: (point.x - 0.5) * 200, y: (point.y - 0.5) * 200 })
+    record("INFO", "grasp_planner", "operator 2D point-prompt received")
+  }
   function resolve(
     log: Omit<TrainingEpisodeLog, "id" | "timestampIso" | "botId">,
     substitute: boolean,
@@ -160,6 +240,8 @@ export default function App() {
     if (locked) return
     const episode = createEpisodeLog({
       ...log,
+      domain: policy.id,
+      grade: decision.grade,
       botId: selected,
       timestampIso: new Date().toISOString(),
     })
@@ -198,20 +280,26 @@ export default function App() {
         (log.retainForTraining ? "Clean demo retained" : "Fault discarded"),
     )
   }
-  return (
-    <div className="console">
-      <TopTelemetryBar
-        logs={logs}
-        resolutions={resolutions}
-        autonomy={
-          shift.total
-            ? shift.autonomous / shift.total
-            : activeCount / fleet.length
-        }
-        fleet={visible}
-        now={now}
-        stopped={stopped}
-        toggle={() => {
+  const [guideOpen, setGuideOpen] = useState(false)
+  useEffect(() => {
+    try {
+      if (!localStorage.getItem(GUIDE_KEY)) setGuideOpen(true)
+    } catch {
+      setGuideOpen(true)
+    }
+  }, [])
+
+  function dismissGuide() {
+    setGuideOpen(false)
+    try {
+      localStorage.setItem(GUIDE_KEY, "1")
+    } catch {
+      // Storage can be disabled in private browsing.
+    }
+  }
+
+  function toggleStop() {
+          if (!stopped) setSafeStops(count => count + 1)
           if (manual) {
             setFleet((prev) =>
               prev.map((b) =>
@@ -234,40 +322,90 @@ export default function App() {
             stopped ? "ESTOP cleared" : "ESTOP ALL engaged",
           )
           setStopped(!stopped)
-        }}
+  }
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (guideOpen || event.repeat || event.isComposing || event.defaultPrevented ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        document.querySelector("dialog[open]")) return
+    const target = event.target
+    if (target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest("input, textarea, select"))) return
+    if (event.key === " ") {
+      event.preventDefault()
+      toggleStop()
+    } else if (/^[1-4]$/.test(event.key)) {
+      event.preventDefault()
+      select("REV-0" + event.key)
+    }
+  })
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => handleShortcut(event)
+    window.addEventListener("keydown", listener)
+    return () => window.removeEventListener("keydown", listener)
+  }, [])
+  return (
+    <div className="console">
+      {guideOpen && <ConsoleGuideOverlay dismiss={dismissGuide} />}
+      <TopTelemetryBar domain={policy.id} switchDomain={switchDomain} buffered={buffered}
+        logs={logs}
+        resolutions={resolutions}
+        autonomy={
+          shift.total
+            ? shift.autonomous / shift.total
+            : activeCount / fleet.length
+        }
+        fleet={visible}
+        now={now}
+        stopped={stopped}
+        toggle={toggleStop}
+        openGuide={() => setGuideOpen(true)}
       />
       <main>
+        <div className="workbench">
+          <FleetGrid fleet={visible} policy={policy} selected={selected} select={select} modes={modes} onTarget={locked ? undefined : targetPoint}
+            changeMode={(id, mode) => setModes(prev => ({ ...prev, [id]: mode }))} />
+        <DualCamHud
+          domain={policy.id}
+          mode={modes[selected] ?? "RGB"}
+          onMode={mode => setModes(prev => ({ ...prev, [selected]: mode }))}
+          now={now}
+          events={events}
+          bot={bot}
+          offset={control}
+          onTarget={locked ? undefined : targetPoint}
+          stopped={stopped}
+        />
+        </div>
+        <div className="operator-rail">
         <FleetQueueRail
           fleet={visible}
           selected={selected}
           select={select}
           logs={logs}
         />
-        <DualCamHud
-          now={now}
-          events={events}
-          bot={bot}
-          offset={control}
-          onTarget={
-            locked
-              ? undefined
-              : (point) => {
-                  setControl({
-                    ...control,
-                    x: (point.x - 0.5) * 200,
-                    y: (point.y - 0.5) * 200,
-                  })
-                  record(
-                    "INFO",
-                    "grasp_planner",
-                    "operator 2D point-prompt received",
-                  )
-                }
-          }
-          stopped={stopped}
-        />
+        <section className="grader">
+          <h3>Active arbiter &amp; episode grader</h3>
+          <strong className={decision.grade === "INVALID_TELEMETRY" ? "red" : decision.grade === "HUMAN_RECOVERY" ? "amber" : "green"}>{decision.grade}</strong>
+          <div className="eval-counts mono" role="group" aria-label="Session episode grades and arbiter events">
+            {Object.entries(gradeCounts).map(([grade, count]) => (
+              <span key={grade}>{grade} <b>{count}</b></span>
+            ))}
+            <span>CLAMPS <b>{clamps}</b></span>
+            <span>SAFE-STOP <b>{safeStops}</b></span>
+          </div>
+          <details className="policy-spec">
+            <summary>Policy spec · {policy.shortLabel}</summary>
+            <p className="mono">
+              Max grip {policy.maxGripForceN} N · {policy.graspPrimitive} ·
+              Latency lock ≥{policy.staleFrameMs} ms · Packet loss lock ≥{policy.maxPacketLossPct}% ·
+              Recovery: {policy.recoveryMacro}
+            </p>
+          </details>
+        </section>
         <ContextControlPanel
+          recoveryMacro={policy.recoveryMacro}
           key={[
+            policy.id,
             scenario,
             selected,
             bot.status,
@@ -289,7 +427,9 @@ export default function App() {
             )
           }}
         />
+        </div>
       </main>
+      <TelemetryReplay key={[selected, policy.id, replayKey].join("/")} bot={bot} offset={control} policy={policy} onSize={setBuffered} />
       {notice && (
         <div role="status" className="notice">
           {notice}
@@ -298,9 +438,10 @@ export default function App() {
       <ScenarioBar
         disabled={stopped || bot.status === "SAFE_STOP"}
         inject={(kind) => {
-          if (kind === "WIFI_DEAD_ZONE")
+          if (kind === "WIFI_DEAD_ZONE") {
+            setSafeStops(count => count + 1)
             record("ERROR", "network", "340ms · 11.5% loss · SAFE-STOP")
-          else if (kind === "OUT_OF_STOCK")
+          } else if (kind === "OUT_OF_STOCK")
             record("WARN", "inventory", "out of stock · review needed")
           else record("INFO", "proximity", "shopper detected · auto-paused")
           setControl(origin)
@@ -318,6 +459,7 @@ export default function App() {
           )
         }}
         reset={() => {
+          setReplayKey((n) => n + 1)
           setScenario((n) => n + 1)
           setEvents(initialEvents(new Date()))
           setFleet(createInitialFleet())

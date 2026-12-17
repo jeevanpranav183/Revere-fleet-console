@@ -1,10 +1,13 @@
+import { policies } from "../core/policies"
+import type { DomainId } from "../core/policies"
+import { SAMPLE_HZ, REPLAY_SECONDS } from "../core/ringBuffer"
 import { summarizeTrainingLogs } from "../core/trainingLogger"
 import {
   ChartNoAxesCombined,
-  MapPin,
+
   OctagonPause,
-  Radio,
-  Signal,
+
+
 } from "lucide-react"
 import type { BotUnit, TrainingEpisodeLog } from "../core/types"
 
@@ -14,57 +17,37 @@ export function TopTelemetryBar({
   resolutions,
   autonomy,
   stopped,
-  toggle,
-  now,
+  toggle, openGuide,
+  now, domain = "grocery_produce", switchDomain, buffered = 0,
 }: {
   fleet: BotUnit[]
   logs: TrainingEpisodeLog[]
   resolutions: { count: number; seconds: number }
   autonomy: number
   stopped: boolean
+  openGuide?: () => void
   toggle: () => void
+  domain?: DomainId
+  switchDomain?: (id: DomainId) => void
+  buffered?: number
   now: Date
 }) {
   const { retainedClean, total } = summarizeTrainingLogs(logs)
   const percent = (value: number) => (value * 100).toFixed(1) + "%"
   const count = fleet.filter((b) => b.status === "INTERVENTION_NEEDED").length
   return (
-    <header className="flex items-center justify-between gap-3 px-5 border-b border-slate-800/80">
-      <div className="flex items-center gap-3">
-        <svg
-          width="36"
-          height="36"
-          viewBox="0 0 36 36"
-          fill="currentColor"
-          aria-hidden
-        >
-          <path d="M2 29 16 5h8L10 29zm12 0L26 9l4 7-8 13zm12 0 6-10 4 7-2 3z" />
-        </svg>
-        <div>
-          <strong className="text-base">Revere Physical AI</strong>
-          <small>AISLEGUARD // FLEET CONSOLE</small>
-        </div>
+    <header className="command">
+      <a href="#overview">← Overview</a>
+      <strong>FLEET SUPERVISION CONSOLE</strong>
+      <select aria-label="Active domain policy" value={domain} onChange={e => switchDomain?.(e.target.value as DomainId)}>
+        {Object.values(policies).map(p => <option key={p.id} value={p.id}>{p.shortLabel}</option>)}
+      </select>
+      <div className="command-pills mono">
+        <span>{SAMPLE_HZ}Hz BUFFER: {buffered}/{SAMPLE_HZ * REPLAY_SECONDS}</span>
+        <span>ARBITER: ACTIVE</span><span>Autonomy {percent(autonomy)}</span>
+        <span>MTTR {resolutions.count ? (resolutions.seconds / resolutions.count).toFixed(1) + " s" : "—"}</span>
       </div>
-      <div className="store mono">
-        <MapPin size={14} /> STORE #14 · SAN FRANCISCO (SOMA)
-      </div>
-      <div className="mono flex items-center gap-3">
-        <span className="green flex items-center gap-2">
-          <Radio size={15} />
-          {fleet.length} ROBOTS ONLINE
-        </span>
-        <span className={count ? "amber" : ""}>
-          · {count} INTERVENTION{count > 1 && "S"}
-        </span>
-        · RATIO 1:{fleet.length}
-        <time className="border-l border-slate-700 pl-3 text-slate-200">
-          {now.toLocaleTimeString("en-GB", { timeZone: "America/Los_Angeles" })}{" "}
-          PT
-        </time>
-      </div>
-      <div className="mono flex gap-2 items-center">
-        <Signal size={16} className="green" /> OP-842 // LATENCY: 38ms
-      </div>
+      <button onClick={openGuide} aria-haspopup="dialog">? Guide</button>
       <button popoverTarget="shift" className="whitespace-nowrap">
         <ChartNoAxesCombined />
         Shift Metrics
@@ -74,6 +57,7 @@ export function TopTelemetryBar({
           <ChartNoAxesCombined />
           Shift metrics
         </h3>
+        <p className="mono">{fleet.length} ROBOTS ONLINE · {count} interventions · 1:{fleet.length} · {now.toLocaleTimeString("en-GB", { timeZone: "America/Los_Angeles" })} PT</p>
         <dl>
           <dt>Autonomy Rate</dt>
           <dd className="green">{percent(autonomy)}</dd>

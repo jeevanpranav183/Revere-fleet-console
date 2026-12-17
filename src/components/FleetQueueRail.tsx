@@ -115,6 +115,7 @@ export function FleetQueueRail({
           </div>
         </div>
       </button>
+      <button className="export-action" onClick={exportManifest}><Download /> Export Eval Manifest (.json)</button>
       <dialog ref={ledger} aria-labelledby="ledger-title" className="ledger">
         <h2 id="ledger-title">
           <Database />
@@ -153,6 +154,7 @@ export function FleetQueueRail({
                   </span>
                 </div>
                 <div className="mono mt-2">
+                  {log.grade && <div>{log.domain} · {log.grade}</div>}
                   {log.rootCause} · {log.resolutionMethod}
                 </div>
               </section>

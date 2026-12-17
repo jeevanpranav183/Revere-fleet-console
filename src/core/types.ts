@@ -1,3 +1,6 @@
+import type { RolloutGrade } from "./arbiter"
+import type { DomainId } from "./policies"
+
 export type BotStatus =
   | "AUTONOMOUS"
   | "INTERVENTION_NEEDED"
@@ -62,6 +65,8 @@ export type TrainingRootCause =
 export type TrainingEpisodeLog = {
   id: string
   botId: string
+  domain?: DomainId
+  grade?: RolloutGrade
   timestampIso: string
   rootCause: TrainingRootCause
   retainForTraining: boolean
