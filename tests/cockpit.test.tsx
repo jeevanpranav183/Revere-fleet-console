@@ -1,3 +1,5 @@
+import { policies } from "../src/core/policies"
+import { getStation } from "../src/core/stations"
 import { FleetQueueRail } from "../src/components/FleetQueueRail"
 import { TopTelemetryBar } from "../src/components/TopTelemetryBar"
 import { createEpisodeLog } from "../src/core/trainingLogger"
@@ -6,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import App from "../src/App"
 import { DualCamHud } from "../src/components/DualCamHud"
 import { ContextControlPanel } from "../src/components/ContextControlPanel"
-import { createInitialFleet, injectEdgeCase } from "../src/core/fleetSimulator"
+import { applyPolicy, createInitialFleet, injectEdgeCase } from "../src/core/fleetSimulator"
 import type { BotUnit } from "../src/core/types"
 
 function renderControls(bot: BotUnit) {
@@ -165,4 +167,20 @@ it("renders session metrics and both outcomes in the training ledger", () => {
     "Export Manifest (.json)",
   ])
     expect(ledger).toContain(value)
+})
+
+it("uses the selected station image for each wrist camera without a dedicated close-up", () => {
+  for (const policy of Object.values(policies)) {
+    for (const unit of createInitialFleet()) {
+      const bot = applyPolicy(unit, policy)
+      const station = getStation(policy.id, bot.id)!
+      const html = renderToStaticMarkup(
+        <DualCamHud bot={bot} domain={policy.id} offset={{ x: 0, y: 0 }} stopped={false} />,
+      )
+      const wrist = html.slice(html.indexOf("CAM 02 · WRIST GRIPPER"))
+      expect(wrist).toContain(`src="${station.wristImage ?? station.image}"`)
+      expect(wrist).toContain("TARGET · " + bot.itemName)
+      expect(html).toContain("SUPERVISOR MODE")
+    }
+  }
 })

@@ -1,5 +1,7 @@
+import { getStation } from "../core/stations"
+import type { DomainId } from "../core/policies"
 import { useState } from "react"
-import { OctagonAlert, Camera, History, MapPin, Scan } from "lucide-react"
+import { OctagonAlert, Camera, MapPin, Scan } from "lucide-react"
 import type { BotUnit } from "../core/types"
 
 function shelfItem(aisle: string) {
@@ -7,6 +9,7 @@ function shelfItem(aisle: string) {
   if (aisle.includes("Dairy")) return "yogurt"
   if (aisle.includes("Dry Goods")) return "oats"
   if (aisle.includes("Frozen")) return "peas"
+  if (aisle.startsWith("Station") || aisle.startsWith("Folding")) return "shirt"
   return "box"
 }
 
@@ -16,6 +19,7 @@ type CameraMode = (typeof modes)[number]
 type TargetHandler = (point: { x: number; y: number }) => void
 
 function Feed({
+  source, stationLabel, cropped = false,
   onTarget,
   bot,
   wrist,
@@ -24,6 +28,9 @@ function Feed({
   offset,
 }: {
   bot: BotUnit
+  cropped?: boolean
+  stationLabel?: string
+  source?: string
   onTarget?: TargetHandler
   mode: CameraMode
   timestamp: string
@@ -40,6 +47,7 @@ function Feed({
     oats: "#584334",
     peas: "#365971",
     box: "#293746",
+    shirt: "#303748",
   }[item]
   const colors = bot.itemName.startsWith("Gala")
     ? ["#f0ae58", "#ae4924", "#482219"]
@@ -47,7 +55,8 @@ function Feed({
   const [imageState, setImageState] = useState<"loading" | "ready" | "failed">(
     "loading",
   )
-  const photo = imageState === "ready"
+  const usePhoto = Boolean(source)
+  const photo = usePhoto && imageState === "ready"
   const size = wrist ? (photo ? 127 : 93) : 46
   const filter =
     mode === "DEPTH"
@@ -55,13 +64,13 @@ function Feed({
       : mode === "MASK"
         ? "grayscale contrast-150"
         : ""
-  const x = wrist ? offset.x : 0
-  const y = wrist ? offset.y : 0
+  const x = offset.x
+  const y = offset.y
   return (
     <div className="feed">
       <div className="camera mono">
         <Camera size={15} />
-        {wrist ? "CAM 02 · WRIST GRIPPER" : "CAM 01 · OVERHEAD AISLE"}
+        {wrist ? "CAM 02 · WRIST GRIPPER" : `CAM 01 · ${stationLabel?.toUpperCase() ?? "OVERHEAD AISLE"}`}
         <time className="ml-auto">{timestamp}</time>
       </div>
       <div className={"absolute inset-0 " + filter}>
@@ -273,6 +282,12 @@ function Feed({
                     />
                   </>
                 )}
+                {item === "shirt" && (
+                  <g stroke="#526987" strokeWidth="1.5">
+                    <path fill="#b1c6de" d="M-10-28L-21-24 -32-7 -21-1 -17-7 -18 26Q0 30 18 26L17-7 21-1 32-7 21-24 10-28Q0-16-10-28Z" />
+                    <path fill="none" d="M-11-27Q0-7 11-27 M-16 22Q0 25 16 22 M-17-7L-14-17 M17-7L14-17" />
+                  </g>
+                )}
                 {item === "box" && (
                   <rect x="-27" y="-30" width="54" height="60" fill="#a59072" />
                 )}
@@ -367,10 +382,11 @@ function Feed({
             <rect width="360" height="420" fill={paint("grid")} />
           </svg>
         )}
-        {imageState !== "failed" && (
+        {usePhoto && imageState !== "failed" && (
           <img
             className="absolute inset-0 h-full w-full object-cover"
-            src={wrist ? "/cam-wrist.jpg" : "/cam-overhead.jpg"}
+            src={source}
+            style={cropped ? { transform: "scale(1.5)" } : undefined}
             alt={
               wrist ? "Gripper camera simulation" : "Overhead camera simulation"
             }
@@ -379,13 +395,6 @@ function Feed({
           />
         )}
       </div>
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            "radial-gradient(ellipse, transparent 25%, rgba(2,8,16,.68) 100%)",
-        }}
-      />
       <svg
         className="scene"
         aria-hidden
@@ -395,7 +404,7 @@ function Feed({
         <g
           transform={photo ? "translate(373.333 210)" : "translate(180 210)"}
           fill="none"
-          style={{ filter: "drop-shadow(0 1px 2px #000)" }}
+
         >
           {mode === "MASK" && (
             <rect
@@ -411,9 +420,9 @@ function Feed({
               className={
                 bot.status === "INTERVENTION_NEEDED"
                   ? "text-amber-400"
-                  : "text-cyan-300"
+                  : "text-white"
               }
-              style={{ filter: "drop-shadow(0 0 6px currentColor)" }}
+
             />
           )}
           <rect
@@ -448,11 +457,11 @@ function Feed({
         <circle r="14" />
         <path d="M-25 0H-6M6 0H25M0-25V-6M0 6V25" />
       </svg>
-      {wrist && onTarget && (
+      {onTarget && (
         <button
           type="button"
           className="point-prompt"
-          aria-label="Set grasp target"
+          aria-label={wrist ? "Set grasp target" : "Set overhead grasp target"}
           title="Click to set grasp target"
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect()
@@ -474,7 +483,7 @@ function Feed({
       {mode === "DEPTH" && (
         <div className="absolute bottom-14 left-3 rounded bg-black/80 px-2 py-1 font-mono text-xs text-white">
           0.2m — 1.8m
-          <div className="h-1 bg-linear-to-r from-indigo-500 via-cyan-400 to-amber-300" />
+          <div className="h-1 bg-white/60" />
         </div>
       )}
       {(bot.telemetry.staleFrame || bot.status === "SAFE_STOP") && (
@@ -492,7 +501,8 @@ function Feed({
           : "CONF  " + (bot.exception?.confidencePct ?? 98) + "%"}
       </div>
       <div className="feedFoot mono">
-        {wrist ? (
+        <span className="camera-target"><Scan size={15} /> TARGET · {bot.itemName}</span>
+        {wrist && (
           <>
             GRIP {bot.telemetry.gripForceN} / {bot.gripProfile.maxForceN} N
             <div className="track flex-1">
@@ -506,10 +516,6 @@ function Feed({
               />
             </div>
           </>
-        ) : (
-          <>
-            <Scan size={15} /> TARGET · {bot.itemName}
-          </>
         )}
       </div>
     </div>
@@ -522,11 +528,13 @@ function meters(mm: number) {
 }
 
 export function DualCamHud({
+  domain = "grocery_produce",
   bot,
   offset,
   stopped,
   now,
   events = [],
+  mode: selectedMode, onMode,
   onTarget,
 }: {
   bot: BotUnit
@@ -534,9 +542,15 @@ export function DualCamHud({
   stopped: boolean
   now?: Date
   events?: string[]
+  domain?: DomainId
+  mode?: CameraMode
+  onMode?: (mode: CameraMode) => void
   onTarget?: TargetHandler
 }) {
-  const [mode, setMode] = useState<CameraMode>("RGB")
+  const station = getStation(domain, bot.id)
+  const [localMode, setLocalMode] = useState<CameraMode>("RGB")
+  const mode = selectedMode ?? localMode
+  const setMode = onMode ?? setLocalMode
   const timestamp =
     now?.toLocaleTimeString("en-GB", {
       timeZone: "America/Los_Angeles",
@@ -558,6 +572,7 @@ export function DualCamHud({
     >
       <div className="hudHead flex flex-wrap gap-3 items-center">
         <strong className="text-xl">{bot.id}</strong>
+        <span className="font-mono text-[11px] tracking-[0.16em] uppercase text-white/65 opacity-100">SUPERVISOR MODE</span>
         <span className="muted flex gap-1 items-center">
           <MapPin size={14} />
           {bot.aisle}
@@ -580,9 +595,9 @@ export function DualCamHud({
                 fontSize: 11,
                 ...(mode === value
                   ? {
-                      background: "#214462",
-                      color: "#bdeaff",
-                      borderColor: "#5082a4",
+                      background: "#242424",
+                      color: "#fff",
+                      borderColor: "#666",
                     }
                   : {}),
               }}
@@ -597,16 +612,16 @@ export function DualCamHud({
           EE POSE: X {meters(Math.round(420 + offset.x))}m · Y{" "}
           {meters(Math.round(-180 - offset.y))}m · Z 0.61m
         </span>
-        <small className="ml-auto">
-          {stale
-            ? "MOTION LOCKED"
-            : bot.status === "TELEOP_ACTIVE"
-              ? "MANUAL MODE"
-              : "SUPERVISOR MODE"}
-        </small>
+        {(stale || bot.status === "TELEOP_ACTIVE") && (
+          <small className="ml-auto">{stale ? "MOTION LOCKED" : "MANUAL MODE"}</small>
+        )}
       </div>
       <div className={"feeds " + (stale ? "stale" : "")}>
         <Feed
+          key={station?.image ?? bot.id}
+          source={station?.image}
+          stationLabel={station?.zone}
+          onTarget={!stale && !stopped && bot.status === "TELEOP_ACTIVE" ? onTarget : undefined}
           mode={mode}
           timestamp={timestamp}
           bot={bot}
@@ -614,6 +629,9 @@ export function DualCamHud({
           offset={offset}
         />
         <Feed
+          key={`wrist-${domain}-${bot.id}`}
+          source={station?.wristImage ?? station?.image}
+          cropped={!station?.wristImage}
           mode={mode}
           timestamp={timestamp}
           bot={bot}
@@ -660,26 +678,7 @@ export function DualCamHud({
           </div>
         ))}
       </section>
-      <section className="replay">
-        <h3>
-          <History />
-          Spatial orientation <span className="ml-auto mono">3 SEC REPLAY</span>
-        </h3>
-        <div className="steps">
-          {(bot.replaySteps.length
-            ? bot.replaySteps
-            : ["3s ago", "2s ago", "1s ago"]
-          ).map((step) => {
-            const [time, label] = step.split(": ")
-            return (
-              <div key={time}>
-                <small>{time}</small>
-                {label ?? "—"}
-              </div>
-            )
-          })}
-        </div>
-      </section>
+      <div className="incident mono">{bot.replaySteps.map(step => step.split(": ").at(-1)).join(" → ")}</div>
       <div
         role="log"
         aria-label="ROS events"

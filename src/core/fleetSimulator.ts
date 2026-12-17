@@ -1,3 +1,7 @@
+import { getStation } from "./stations"
+import { evaluateCommand } from "./arbiter"
+import { policies } from "./policies"
+import type { DomainPolicy } from "./policies"
 import { evaluateNetworkSafety } from "./safetyRules"
 import type { BotStatus, BotUnit } from "./types"
 
@@ -43,14 +47,14 @@ export function createInitialFleet(): BotUnit[] {
       orderId: "#1043",
       itemName: "Organic Honeycrisp Apple x3",
       progressPct: 54,
-      gripProfile: { label: "Fragile produce", fragile: true, maxForceN: 22 },
+      gripProfile: { label: "Fragile produce", fragile: true, maxForceN: policies.grocery_produce.maxGripForceN },
       substitutionsAllowed: true,
       suggestedSubstitute: "Gala Apple",
       status: "INTERVENTION_NEEDED",
       exception: {
         kind: "GRASP_OCCLUSION",
         title: "Grasp occluded",
-        detail: "Adjacent apples obscure the grasp point after a slip.",
+        detail: policies.grocery_produce.failureMode,
         confidencePct: 36,
         elapsedSec: 1,
         requiresHuman: true,
@@ -143,4 +147,46 @@ export function resolveBotToAutonomous(fleet: BotUnit[], botId: string): BotUnit
     exception: null,
     telemetry: { ...bot.telemetry, ...networkTelemetry() },
   } : bot)
+}
+
+// Preserve incident locks and queue progress when changing the simulated workcell.
+export function applyPolicy(bot: BotUnit, policy: DomainPolicy): BotUnit {
+  const station = getStation(policy.id, bot.id)
+  const grocery = policy.id === "grocery_produce"
+  const laundry = policy.id === "laundry_garment"
+  const incident = bot.exception?.kind === "GRASP_OCCLUSION"
+  const decision = evaluateCommand({
+    kind: bot.status === "AUTONOMOUS" ? "autonomous" : "manual",
+    requestedForceN: bot.telemetry.gripForceN,
+  }, bot.telemetry, policy)
+  const stop = !decision.executed || bot.status === "SAFE_STOP"
+  return {
+    ...bot,
+    aisle: station?.zone ?? bot.aisle,
+    itemName: station?.item ?? bot.itemName,
+    status: stop ? "SAFE_STOP" : bot.status,
+    telemetry: stop
+      ? { ...bot.telemetry, staleFrame: true, speedCapMs: 0, gripForceN: 0 }
+      : { ...bot.telemetry, gripForceN: decision.appliedForceN },
+    gripProfile: {
+      label: policy.graspPrimitive,
+      maxForceN: policy.maxGripForceN,
+      fragile: grocery && bot.gripProfile.fragile,
+    },
+    ...(grocery ? {} : {
+      substitutionsAllowed: false,
+      suggestedSubstitute: undefined,
+      ...(bot.exception?.kind === "OUT_OF_STOCK" ? {
+        exception: { ...bot.exception, detail: "No items remain at the pickup location." },
+      } : {}),
+      ...(incident && bot.exception ? {
+        exception: {
+          ...bot.exception,
+          title: laundry ? "Double layer detected" : "Approach obstructed",
+          detail: policy.failureMode,
+        },
+        replaySteps: ["3s ago: Approach", "2s ago: " + policy.graspPrimitive, "1s ago: Recovery requested"],
+      } : {}),
+    }),
+  }
 }
