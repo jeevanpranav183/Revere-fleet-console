@@ -1,35 +1,39 @@
 # AisleGuard
+**Human-in-the-Loop Robotics | Physical AI | Fleet Supervision**
 
-**Physical AI — 1-to-4 Grocery Fleet Supervision Console**
+A browser-based simulation exploring how one operator can safely supervise four grocery-picking robots through exception triage, teleoperation, and safety-aware controls.
 
-A browser simulation of one operator supervising four grocery picking robots. Built with React, TypeScript, Tailwind CSS, and inline SVG.
+[Live Demo](https://aisleguard.vercel.app)
 
-## Why exception triage matters
+## Why I Built This
 
-A dedicated operator per robot pays a labor cost even during routine picks. Sharing one operator across robots could reduce labor per order if interventions are brief and infrequent. Simultaneous exceptions can erase that gain as robots sit idle. AisleGuard prioritizes stops and requests for help, shows the last three seconds of pick context, and offers targeted actions before manual takeover.
+Working as a QA Club Engineer at Sam's Club sparked my curiosity about automating repetitive retail operations.
 
-## Quickstart
+But automation introduces another problem: **What happens when multiple robots need human intervention simultaneously?**
 
-Use Node.js 24 and npm.
+I built AisleGuard to explore how thoughtful human-machine interaction could make multi-robot supervision safer and more efficient.
 
-```sh
+## What It Does
+
+- **1:4 Fleet Supervision** — Monitor four simulated robots from one interface.
+- **Exception Triage** — Prioritize critical interventions instead of constantly monitoring every robot.
+- **Teleoperation** — Intervene through contextual controls and click-to-grasp interactions.
+- **Safety Guardrails** — Simulate safe-stop behavior during network degradation.
+- **Learning Data** — Capture intervention metadata for potential imitation-learning workflows.
+
+## Tech Stack
+
+React · TypeScript · Tailwind CSS · Vite · Vitest
+
+## Run Locally
+
+```bash
 npm install
-npx vitest run
 npm run dev
 ```
 
-Open the local URL printed by Vite. Start with REV-03, then select any fleet card to target it with the simulator. **Reset Fleet** restores the starting scenario. Run `npm run build` to type-check and bundle for production.
+## What's Next?
 
-## Scenarios to try
+Validate operator workload, test simultaneous exceptions, and explore integration with real robotics systems.
 
-- **Occluded grasp** — On REV-03, press Space and request 35 N. The apple grip caps at 22 N. Use the nudge pad to move the wrist reticle.
-- **Wi-Fi dead zone** — Inject 340 ms latency and 11.5% packet loss. Both feeds show a stale-frame warning, motion locks, and the speed cap drops to zero.
-- **Out of stock** — Trigger missing stock on REV-03 and press S to substitute Gala apples. Substitution requires permission and a suggested item.
-- **Shopper proximity** — Simulate a shopper entering the aisle. The robot pauses without requesting operator assistance.
-- **Training hygiene** — Resolve a pick or hand back control. Edit the root cause to pause the two-second handoff. Uncheck retention to discard a lag or fault episode. Session counters track both choices. The simulation logs metadata only.
-
-## Assumptions & Open Questions
-
-The 250 ms degradation and 320 ms stop thresholds are simulation settings. What end-to-end budget can a real ROS 2 deployment sustain across camera capture, transport, operator display, and actuation? Which protections must run locally during a disconnect?
-
-The 1:4 ratio is a design hypothesis. What ratios do operators sustain today, and how do peak exception rates, handling time, and overlapping requests affect wait time and cost per completed order?
+*Independent personal prototype using simulated robots, not a production robotics control system.*
