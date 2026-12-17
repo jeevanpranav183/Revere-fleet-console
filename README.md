@@ -1,6 +1,6 @@
 # AisleGuard
 
-**Revere Physical AI — 1-to-4 Grocery Fleet Supervision Console**
+**Physical AI — 1-to-4 Grocery Fleet Supervision Console**
 
 A browser simulation of one operator supervising four grocery picking robots. Built with React, TypeScript, Tailwind CSS, and inline SVG.
 
